@@ -181,3 +181,11 @@ Summary of diagnostic findings (short):
 ## Phase 11J - SensorBridge + MotionEngine Diagnostics
 
 - Implemented SensorBridge (app/src/main/java/com/motiondots/app/sensor/SensorBridge.kt) that registers accelerometer and gyroscope listeners and forwards combined sensor samples to MotionEngine using sensor event timestamps (ns -> ms). Added a Diagnostics card showing MotionEngine outputs without altering existing MotionProcessor or renderer. Build and unit tests passed; APK installed and launched on device for manual verification.
+
+## Level 1 - Synthetic drive simulation (2026-12-01)
+
+- Added simulator + tests under app/src/test/.../motion/sim/. See LEVEL1_RESULTS.md for the report and ranked findings. MotionEngine unchanged.
+
+## Phase 12 - Record + report (2026-12-01)
+
+- Recorder, CSV, report generator, replay and Diagnostics UI added; see DECISIONS.md and RECORDING.md. Compiled and unit-tested on JVM; on-device behaviour (UI, file writing, share) not yet verified.

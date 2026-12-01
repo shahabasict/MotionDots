@@ -160,6 +160,7 @@ fun DiagnosticsScreen() {
 
         val context = LocalContext.current
         val sensor = remember { com.motiondots.app.sensor.AccelerometerSensor(context) }
+        val recordingController = remember { com.motiondots.app.recording.RecordingController(context) }
 
         DiagnosticCard(title = "Accelerometer") {
             if (!sensor.hasSensor()) {
@@ -392,8 +393,14 @@ fun DiagnosticsScreen() {
             val state = remember { mutableStateOf<com.motiondots.app.motion.MotionState?>(null) }
 
             DisposableEffect(bridge, engine) {
+                bridge.tap = recordingController.tap
                 bridge.start(engine) { ms -> state.value = ms }
-                onDispose { bridge.stop() }
+                onDispose {
+                    bridge.stop()
+                    bridge.tap = null
+                    // Leaving Diagnostics while recording would lose data: save it.
+                    recordingController.stop()
+                }
             }
 
             state.value?.let { s ->
@@ -401,6 +408,11 @@ fun DiagnosticsScreen() {
                 Text("feltForward: ${"%.3f".format(s.feltForward)}  feltLateral: ${"%.3f".format(s.feltLateral)}")
                 Text("handlingConfidence: ${"%.3f".format(s.handlingConfidence)}  ts: ${s.timestamp}")
             } ?: Text("Waiting for MotionEngine samples...", color = Color.Gray)
+        }
+
+        // Recording + report (Phase 12) — observes the engine only, never changes it
+        DiagnosticCard(title = "Record test session") {
+            RecordingControls(recordingController)
         }
     }
 }

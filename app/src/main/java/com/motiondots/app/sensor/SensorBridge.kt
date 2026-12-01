@@ -32,6 +32,14 @@ class SensorBridge(private val context: Context) {
     private var motionEngine: MotionEngine? = null
     private var onState: ((MotionState) -> Unit)? = null
 
+    /** Optional observer of every engine call (used by the recorder). Receives the exact inputs and output. */
+    fun interface SampleTap {
+        fun onSample(tsMs: Long, accel: FloatArray, gyro: FloatArray, state: MotionState)
+    }
+
+    @Volatile
+    var tap: SampleTap? = null
+
     fun start(engine: MotionEngine, onStateUpdate: (MotionState) -> Unit) {
         if (listening) return
         sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
@@ -59,6 +67,7 @@ class SensorBridge(private val context: Context) {
                                 latestGyro[0], latestGyro[1], latestGyro[2],
                                 tsMs
                             )
+                            tap?.onSample(tsMs, latestAccel, latestGyro, s)
                             onState?.invoke(s)
                         }
                     }
@@ -72,6 +81,7 @@ class SensorBridge(private val context: Context) {
                                 latestGyro[0], latestGyro[1], latestGyro[2],
                                 tsMs
                             )
+                            tap?.onSample(tsMs, latestAccel, latestGyro, s)
                             onState?.invoke(s)
                         }
                     }

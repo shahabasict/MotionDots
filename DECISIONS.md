@@ -1,0 +1,59 @@
+# MotionDots - Decisions and Environment Log
+
+Running record of important decisions and setup steps. Append new entries at the bottom, newest last.
+
+## 2026-12-01 - Constraints and workflow
+
+- Dev machine is Windows 11 with no admin rights. Downloaded `.exe` installers cannot be run; zip downloads are fine.
+- The user's phone cannot be connected to this machine.
+- Plan: Level 1 (synthetic-trace unit tests on `MotionEngine`) and Level 2 (emulator with virtual sensors, only if virtualization allows) run here. After that, add recording and report generation to the app so results can be brought back here.
+- Real-device testing will be done by another agent on a Mac. The app therefore needs to export recordings/reports in a portable format.
+- All important steps and decisions are logged in markdown files in this repo (this file, plus `working.md`, `Blockers.md`, `report.md`).
+
+## 2026-12-01 - Toolchain decision
+
+- Project uses Gradle 7.6.6 and Android Gradle Plugin 7.4.2, which need JDK 11-17.
+- System Java (OpenLogic 22) and Android Studio's bundled JBR (21) are too new, so a separate JDK 17 is used.
+- Installed (zip-based, user-level, no admin) under `C:\Users\285536\tools`:
+  - Temurin JDK 17.0.21 at `tools\jdk17`
+  - Android command-line tools at `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest`
+  - Platform-tools 37.0.3 (adb) at `%LOCALAPPDATA%\Android\Sdk\platform-tools`
+- User-level environment variables set: `JAVA_HOME`, `ANDROID_HOME`, `ANDROID_SDK_ROOT`; `Path` extended with the JDK `bin`, `platform-tools` and `cmdline-tools\latest\bin`. New terminals pick these up.
+- `local.properties` created in the repo root (gitignored) with `sdk.dir`.
+
+## 2026-12-01 - Blocker: SDK license acceptance
+
+- `sdkmanager` could not install `platforms;android-33` and `build-tools;33.0.2` because the 8 SDK licenses are not accepted.
+- Piping `y` into `sdkmanager --licenses` did not work, and a further attempt was blocked by the permission classifier. License acceptance is a legal step and is left to the user.
+- Resolution: the user runs `sdkmanager --licenses` in their own terminal and answers `y`, or accepts them in Android Studio's SDK Manager. Then install the two packages.
+
+## 2026-12-01 - SDK moved
+
+- User's cmd could not see %LOCALAPPDATA%\Android\Sdk (likely redirected AppData). SDK moved to C:\Users\285536\tools\android-sdk; ANDROID_HOME/ANDROID_SDK_ROOT, user Path and local.properties updated.
+
+## 2026-12-01 - Licenses accepted, first successful build
+
+- User accepted SDK licenses. Installed `platforms;android-33` and `build-tools;33.0.2`.
+- Note: in `cmd`, `set VAR=x && cmd` keeps a trailing space in the value; use `set "VAR=x"` on its own line.
+- `gradle-wrapper.jar` is gitignored and was missing. Downloaded Gradle 7.6.6 (zip, `tools\gradle-7.6.6`) and regenerated the wrapper.
+- Network uses a Zscaler TLS-inspecting proxy; Java rejected its certificate. Fix: exported the Zscaler root CAs already trusted in the Windows store into a private copy of the JDK truststore (`C:\Users\285536\tools\cacerts-corp`) and pointed Gradle at it in `~\.gradle\gradle.properties` (user-level, not in the repo). Windows-ROOT truststore type alone did not work.
+- Result: `gradlew assembleDebug testDebugUnitTest` BUILD SUCCESSFUL. APK at `app/build/outputs/apk/debug/app-debug.apk`. `MotionEngineTest`: 8 tests, 0 failures.
+- Next: Level 1 synthetic-drive tests, then record/report feature in the app.
+
+## 2026-12-01 - Level 1 simulation done
+
+- Added `app/src/test/java/com/motiondots/app/motion/sim/` (`DriveSimulator`, `DriveSimulationTest`): synthetic car (launch, brake, gentle accel, turns, slalom, bump, vibration) with sensor noise, four phone mounts, run through `MotionEngine`.
+- Results in `LEVEL1_RESULTS.md`. Suite: 18 tests, 15 active and passing, 3 `@Ignore`d documenting known gaps.
+- Findings: (1) forward axis hard-wired, wrong sign/axis for most mounts; (2) tilted phone gives false output for ~30 s after start; (3) sustained acceleration fades then rebounds (gravity low-pass); (4) turns leak ~0.4 onto the forward axis (hypothesis); bumps/vibration/stationary are quiet.
+- Decision: did NOT change `MotionEngine` yet. Fixes are held until the record/report feature exists so before/after can be compared on real recordings from the Mac agent.
+- Not yet done: record/report feature, replay mode, emulator (Level 2).
+
+## 2026-12-01 - Phase 12: record + report feature
+
+- Added `recording/` package (pure Kotlin: `Recording`, `SessionRecorder`, `RecordingCsv`, `ReportGenerator`, `Replay`) plus Android `RecordingController` (file output, device metadata, FileProvider share) and a Diagnostics card `RecordingControls` (start/stop, ACCEL/BRAKE/LEFT/RIGHT/BUMP/STEADY markers, share).
+- `SensorBridge` gained an optional `tap` observer; engine logic unchanged.
+- Decisions: record raw inputs + engine outputs per engine call so any engine version can be replayed offline; markers are stamped with the last sample time (same clock, no UI-time mismatch); sampling rate left at SENSOR_DELAY_GAME for comparability; keep-screen-on while recording instead of a foreground service (service is still a gap); files in app external files dir `recordings/`, shareable via FileProvider.
+- Offline analysis: env var `MOTIONDOTS_CSV` + `RecordingTest.analyze_recording_from_env` writes a report plus a replay through the current engine.
+- Report auto-checks: data quality, sensor stats, engine output, heuristic phone-axis estimate, marker sign checks, warnings. Verified on synthetic drives: flags inverted forward axis for top-front mount, inverted lateral for top-rear, rotated axis for top-left.
+- Build: assembleDebug OK. Tests: 26 total (8 engine, 10 simulation incl. 3 ignored, 8 recording incl. 1 env-gated skip).
+- Hand-off guide: `RECORDING.md`. Not verified on a real device (no phone here): UI card, file writing, share intent are compiled but untested.

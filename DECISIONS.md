@@ -57,3 +57,13 @@ Running record of important decisions and setup steps. Append new entries at the
 - Report auto-checks: data quality, sensor stats, engine output, heuristic phone-axis estimate, marker sign checks, warnings. Verified on synthetic drives: flags inverted forward axis for top-front mount, inverted lateral for top-rear, rotated axis for top-left.
 - Build: assembleDebug OK. Tests: 26 total (8 engine, 10 simulation incl. 3 ignored, 8 recording incl. 1 env-gated skip).
 - Hand-off guide: `RECORDING.md`. Not verified on a real device (no phone here): UI card, file writing, share intent are compiled but untested.
+
+## 2026-12-01 - Engine fixes for the Level 1 findings
+
+- User asked to fix all three findings. Rewrote `MotionEngine`: (1) cornering-based axis calibration replacing the hard-wired -Y forward (default until first turn: top toward front / upright facing occupant); (2) gravity initialised from first sample with 2 s fast convergence; (3) residual-gated accelerometer correction so sustained acceleration is not absorbed; plus (4) gyro propagation sign fix for gravity (found by a new tilt-change simulation test that failed on the old engine; the old unit test encoded the wrong sign), 3D horizontal projection, and no filter reset on identical timestamps.
+- Decision: learn axes from cornering (yaw-rate sign gives the sign of the right axis with no speed information) instead of launch/stop detection, because launch-from-rest cannot be told apart from cruise-then-accelerate using the accelerometer alone.
+- Decision: do not propagate the learned axis by yaw rotation (vehicle yaw rotates phone and vehicle together); do propagate it by tilt-type rotation.
+- Result: simulation shows correct signs/axes on all 4 mounts after one calibration turn, tilted phone quiet from the start, no rebound (<= 0.16), no turn leakage, sustained accel keeps about 89% of its strength at 10 s (was 33%). Cold start on a reversed/rotated mount stays wrong until the first turn (known limit).
+- Tests updated: old unit tests that assumed device -Y = forward or a first-sample step were rewritten; 3 ignored findings tests activated; tilt, calibration and regression tests added. 30 tests pass.
+- Not verified on a real device. Details: LEVEL1_RESULTS.md (update section).
+

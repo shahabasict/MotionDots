@@ -55,20 +55,24 @@ class RecordingTest {
     private fun markerLine(report: String, label: String) =
         report.lines().first { it.startsWith("|") && it.contains("| $label |") }
 
+    private fun isMatch(line: String) = line.contains("match") && !line.contains("MISMATCH")
+
     @Test
-    fun report_flags_forward_inversion_for_top_toward_front() {
+    fun report_all_markers_match_for_natural_mount() {
+        // ACCEL/BRAKE come before any turn, so the default axis (top toward front) is what is being tested.
         val report = ReportGenerator.generate(syntheticDrive(Mount.FLAT_TOP_FORWARD))
-        assertTrue(markerLine(report, "ACCEL").contains("MISMATCH"))
-        assertTrue(markerLine(report, "BRAKE").contains("MISMATCH"))
-        assertTrue(markerLine(report, "LEFT").contains("match") && !markerLine(report, "LEFT").contains("MISMATCH"))
-        assertTrue(markerLine(report, "RIGHT").contains("match") && !markerLine(report, "RIGHT").contains("MISMATCH"))
+        for (label in listOf("ACCEL", "BRAKE", "LEFT", "RIGHT")) assertTrue(label, isMatch(markerLine(report, label)))
     }
 
     @Test
-    fun report_flags_lateral_inversion_for_top_toward_rear() {
+    fun report_flags_uncalibrated_axis_for_top_toward_rear_then_matches_after_turns() {
+        // Before the first turn the engine cannot know the phone is reversed: report must flag it.
+        // After cornering the engine has learned the axes: LEFT/RIGHT must match.
         val report = ReportGenerator.generate(syntheticDrive(Mount.FLAT_TOP_REAR))
-        assertTrue(!markerLine(report, "ACCEL").contains("MISMATCH") && markerLine(report, "ACCEL").contains("match"))
-        assertTrue(markerLine(report, "LEFT").contains("MISMATCH"))
+        assertTrue(markerLine(report, "ACCEL").contains("MISMATCH"))
+        assertTrue(markerLine(report, "BRAKE").contains("MISMATCH"))
+        assertTrue(isMatch(markerLine(report, "LEFT")))
+        assertTrue(isMatch(markerLine(report, "RIGHT")))
     }
 
     @Test

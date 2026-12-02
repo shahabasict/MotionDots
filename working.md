@@ -189,3 +189,7 @@ Summary of diagnostic findings (short):
 ## Phase 12 - Record + report (2026-12-01)
 
 - Recorder, CSV, report generator, replay and Diagnostics UI added; see DECISIONS.md and RECORDING.md. Compiled and unit-tested on JVM; on-device behaviour (UI, file writing, share) not yet verified.
+
+## Engine fixes (2026-12-01)
+
+- MotionEngine rewritten for the Level 1 findings; see DECISIONS.md and the update section of LEVEL1_RESULTS.md. Simulated only; needs a real drive to confirm.

@@ -42,44 +42,51 @@ class MotionEngineTest {
             // compute rotated gravity vector analytically for this step angle
             val angle = omega * (i * dtMs.toFloat() / 1000f)
             val gx = 0f
-            val gy = (sin(angle.toDouble()) * 9.80665).toFloat() * -1f // device Y negative forward sign convention
+            // Device rotated by +angle about X: world-up seen in device coordinates is (0, sin, cos).
+            val gy = (sin(angle.toDouble()) * 9.80665).toFloat()
             val gz = (cos(angle.toDouble()) * 9.80665).toFloat()
             // supply gyro indicating rotation about X
             val state = engine.addSample(0f, gy, gz, omega, 0f, 0f, t)
             // linear felt forces should remain near zero
-            assertEquals(0f, state.feltForward, 0.5f)
-            assertEquals(0f, state.feltLateral, 0.5f)
+            assertEquals(0f, state.feltForward, 0.2f)
+            assertEquals(0f, state.feltLateral, 0.2f)
         }
+    }
+
+    /** Settle at rest for 3 s so gravity is established, phone flat with top toward the front (default axis). */
+    private fun settled(engine: MotionEngine, startMs: Long): Long {
+        var t = startMs
+        for (i in 0..300) { engine.addSample(0f, 0f, 9.80665f, 0f, 0f, 0f, t); t += 10 }
+        return t
     }
 
     @Test
     fun forward_acceleration_has_correct_felt_sign() {
         val engine = MotionEngine()
-        val ts = 2000L
-        // simulate forward acceleration: negative device Y
-        var state = engine.addSample(0f, -1.0f, 9.0f, 0f, 0f, 0f, ts)
-        state = engine.addSample(0f, -1.0f, 9.0f, 0f, 0f, 0f, ts + 100)
-        // feltForward should be positive when braking? Here forwardRaw = -(-1)=1 => felt = -filtered = -1 -> limited
-        // therefore check felt sign is negative of forwardAcceleration
-        assertEquals(-state.forwardAcceleration, state.feltForward, 0.5f)
+        var t = settled(engine, 2000L)
+        var state = engine.addSample(0f, 1.5f, 9.80665f, 0f, 0f, 0f, t)
+        for (i in 1..20) { t += 10; state = engine.addSample(0f, 1.5f, 9.80665f, 0f, 0f, 0f, t) }
+        // accelerating forward (device +Y, top toward front): forward accel positive, passenger pushed back
+        assertTrue(state.forwardAcceleration > 1.0f)
+        assertTrue(state.feltForward < -0.5f)
     }
 
     @Test
     fun braking_has_opposite_sign() {
         val engine = MotionEngine()
-        val ts = 3000L
-        // simulate braking: positive device Y
-        var state = engine.addSample(0f, 2.0f, 9.8f, 0f, 0f, 0f, ts)
-        state = engine.addSample(0f, 2.0f, 9.8f, 0f, 0f, 0f, ts + 100)
-        assertEquals(-state.forwardAcceleration, state.feltForward, 0.5f)
+        var t = settled(engine, 3000L)
+        var state = engine.addSample(0f, -2.0f, 9.80665f, 0f, 0f, 0f, t)
+        for (i in 1..20) { t += 10; state = engine.addSample(0f, -2.0f, 9.80665f, 0f, 0f, 0f, t) }
+        assertTrue(state.forwardAcceleration < -1.0f)
+        assertTrue(state.feltForward > 0.5f)
     }
 
     @Test
     fun small_noise_within_dead_zone() {
         val engine = MotionEngine()
-        val ts = 4000L
-        var state = engine.addSample(0.01f, 0.02f, 9.80665f, 0f, 0f, 0f, ts)
-        state = engine.addSample(0.02f, 0.01f, 9.80665f, 0f, 0f, 0f, ts + 100)
+        var t = settled(engine, 4000L)
+        var state = engine.addSample(0.01f, 0.02f, 9.80665f, 0f, 0f, 0f, t)
+        state = engine.addSample(0.02f, 0.01f, 9.80665f, 0f, 0f, 0f, t + 100)
         assertEquals(0f, state.feltForward, 0.2f)
         assertEquals(0f, state.feltLateral, 0.2f)
     }
@@ -87,10 +94,11 @@ class MotionEngineTest {
     @Test
     fun large_acceleration_is_limited_smoothly() {
         val engine = MotionEngine()
-        val ts = 5000L
-        val state = engine.addSample(5f, 0f, 9.8f, 0f, 0f, 0f, ts)
-        // felt should be limited to near configured limit (3.0f)
-        assertTrue(abs(state.feltLateral) <= 3.1f || abs(state.feltForward) <= 3.1f)
+        var t = settled(engine, 5000L)
+        var state = engine.addSample(30f, 0f, 9.80665f, 0f, 0f, 0f, t)
+        for (i in 1..20) { t += 10; state = engine.addSample(30f, 0f, 9.80665f, 0f, 0f, 0f, t) }
+        // huge lateral acceleration is limited smoothly to the configured limit (3.0)
+        assertTrue(abs(state.feltLateral) > 2.5f && abs(state.feltLateral) <= 3.0f)
     }
 
     @Test

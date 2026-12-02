@@ -20,6 +20,12 @@ data class Mount(val name: String, val x: DoubleArray, val y: DoubleArray, val z
 
     private fun dot(a: DoubleArray, b: DoubleArray) = a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 
+    /** This mount after the phone is additionally pitched by [theta] radians about the vehicle's lateral (X) axis. */
+    fun pitched(theta: Double): Mount {
+        fun rot(v: DoubleArray) = doubleArrayOf(v[0], v[1] * cos(theta) - v[2] * sin(theta), v[1] * sin(theta) + v[2] * cos(theta))
+        return Mount(name, rot(x), rot(y), rot(z))
+    }
+
     companion object {
         /** Face up, top edge toward the front of the car. The most natural flat mount. */
         val FLAT_TOP_FORWARD = Mount("flat, top toward front", d(1, 0, 0), d(0, 1, 0), d(0, 0, 1))
@@ -59,7 +65,9 @@ class Scenario(
     /** Vehicle motion as a function of time since the START OF THE EVENT (t >= 0 inside the event). */
     val input: (Double) -> VehicleInput,
     /** Per-axis white-ish vibration amplitude (m/s^2) added to the accelerometer for the whole run. */
-    val vibrationAmplitude: Double = 0.0
+    val vibrationAmplitude: Double = 0.0,
+    /** Optional phone pitch (radians, about the vehicle lateral axis) as a function of time since event start. */
+    val tilt: ((Double) -> Double)? = null
 )
 
 data class SimSample(
@@ -107,8 +115,12 @@ object DriveSimulator {
 
             // Specific force measured by the accelerometer = vehicle acceleration + 1 g "up" reaction.
             val specific = doubleArrayOf(truth.aRight, truth.aForward, truth.aUp + G)
-            val a = mount.toDevice(specific)
-            val w = mount.toDevice(doubleArrayOf(0.0, 0.0, truth.yawRate))
+            val tiltFn = scenario.tilt
+            val m = if (tiltFn != null) mount.pitched(tiltFn(tEvent)) else mount
+            val thetaDot = if (tiltFn != null) (tiltFn(tEvent + 1e-3) - tiltFn(tEvent - 1e-3)) / 2e-3 else 0.0
+            val a = m.toDevice(specific)
+            // Angular velocity of the phone relative to the world, expressed in the device frame.
+            val w = m.toDevice(doubleArrayOf(thetaDot, 0.0, truth.yawRate))
             val vib = scenario.vibrationAmplitude
             val ax = (a[0] + (if (noise) rnd.nextGaussian() * ACCEL_NOISE else 0.0) + vibration(t, vib, 0.0, rnd)).toFloat()
             val ay = (a[1] + (if (noise) rnd.nextGaussian() * ACCEL_NOISE else 0.0) + vibration(t, vib, 1.3, rnd)).toFloat()

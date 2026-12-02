@@ -81,6 +81,34 @@ class RecordingTest {
         assertTrue(report.contains("Phone appears rotated"))
     }
 
+    private fun tiltRecording(flipGyro: Boolean): Recording {
+        val sc = Scenario("tilt", 10.0, 6.0, 4.0, { _ -> VehicleInput() }, tilt = { t -> Math.toRadians(50.0) * com.motiondots.app.motion.sim.smoothstep(t / 1.5) })
+        val rec = SessionRecorder(linkedMapOf("session" to "tilt"))
+        for (x in DriveSimulator.run(sc, Mount.FLAT_TOP_FORWARD)) {
+            val g = if (flipGyro) floatArrayOf(-x.gyro[0], -x.gyro[1], -x.gyro[2]) else x.gyro
+            rec.addSample(x.tsMs, x.accel, g, x.state)
+        }
+        return rec.toRecording()
+    }
+
+    @Test
+    fun self_check_accepts_correct_gyro_convention() {
+        val report = ReportGenerator.generate(tiltRecording(false))
+        assertTrue(report, report.contains("convention OK"))
+    }
+
+    @Test
+    fun self_check_flags_a_flipped_gyro_convention() {
+        val report = ReportGenerator.generate(tiltRecording(true))
+        assertTrue(report, report.contains("SUSPECT"))
+    }
+
+    @Test
+    fun self_check_asks_for_rotation_when_there_is_none() {
+        val report = ReportGenerator.generate(syntheticDrive(Mount.FLAT_TOP_FORWARD))
+        assertTrue(report.contains("Not enough hand rotation"))
+    }
+
     @Test
     fun empty_recording_does_not_crash() {
         val report = ReportGenerator.generate(Recording(emptyMap(), emptyList(), emptyList()))

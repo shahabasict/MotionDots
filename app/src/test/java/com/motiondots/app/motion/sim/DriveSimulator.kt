@@ -96,15 +96,19 @@ object DriveSimulator {
         hz: Int = 100,
         interleaved: Boolean = false,
         seed: Long = 42L,
-        noise: Boolean = true
+        noise: Boolean = true,
+        /** Constant gyroscope bias in the device frame (rad/s), added to every gyro reading. */
+        gyroBias: DoubleArray = doubleArrayOf(0.0, 0.0, 0.0),
+        /** Pass an existing engine to continue a session; otherwise a fresh one is used. */
+        engine: MotionEngine = MotionEngine(),
+        /** Timestamp origin (ms); pass the previous run's end to continue a session. */
+        baseMs: Long = 1_000_000L
     ): List<SimSample> {
         val rnd = Random(seed)
-        val engine = MotionEngine()
         val periodMs = 1000 / hz
         val total = scenario.leadSeconds + scenario.eventSeconds + scenario.tailSeconds
         val steps = (total * hz).toInt()
         val out = ArrayList<SimSample>(steps)
-        val baseMs = 1_000_000L // arbitrary monotonic origin
         var lastAccel = floatArrayOf(0f, 0f, G.toFloat())
         var lastGyro = floatArrayOf(0f, 0f, 0f)
 
@@ -125,9 +129,9 @@ object DriveSimulator {
             val ax = (a[0] + (if (noise) rnd.nextGaussian() * ACCEL_NOISE else 0.0) + vibration(t, vib, 0.0, rnd)).toFloat()
             val ay = (a[1] + (if (noise) rnd.nextGaussian() * ACCEL_NOISE else 0.0) + vibration(t, vib, 1.3, rnd)).toFloat()
             val az = (a[2] + (if (noise) rnd.nextGaussian() * ACCEL_NOISE else 0.0) + vibration(t, vib, 2.6, rnd)).toFloat()
-            val gx = (w[0] + (if (noise) rnd.nextGaussian() * GYRO_NOISE else 0.0)).toFloat()
-            val gy = (w[1] + (if (noise) rnd.nextGaussian() * GYRO_NOISE else 0.0)).toFloat()
-            val gz = (w[2] + (if (noise) rnd.nextGaussian() * GYRO_NOISE else 0.0)).toFloat()
+            val gx = (w[0] + gyroBias[0] + (if (noise) rnd.nextGaussian() * GYRO_NOISE else 0.0)).toFloat()
+            val gy = (w[1] + gyroBias[1] + (if (noise) rnd.nextGaussian() * GYRO_NOISE else 0.0)).toFloat()
+            val gz = (w[2] + gyroBias[2] + (if (noise) rnd.nextGaussian() * GYRO_NOISE else 0.0)).toFloat()
 
             val tsMs = baseMs + i * periodMs
             val state: MotionState

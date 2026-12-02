@@ -1,5 +1,6 @@
 package com.motiondots.app.recording
 
+import com.motiondots.app.motion.MotionEngine
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.abs
@@ -111,6 +112,28 @@ object ReportGenerator {
         sb.appendLine()
         if (ff.maxOrNull() == 0f && fl.maxOrNull() == 0f) warnings.add("Engine output was zero for the whole recording - either no motion or the dead-zone swallowed everything.")
 
+        // ---------------------------------------------------------- sensor convention self-check
+        sb.appendLine("## Sensor convention self-check (gyro sign vs gravity)")
+        sb.appendLine()
+        val asRecorded = gravityTrackingError(s, false)
+        val flipped = gravityTrackingError(s, true)
+        if (asRecorded.first < 100) {
+            sb.appendLine("Not enough hand rotation in this recording (${asRecorded.first} qualifying rows; need >= 100 rows with tilting rotation > 0.3 rad/s while the accelerometer reads about 1 g). Next time, tilt/rotate the phone slowly by hand through about 90 degrees for ~10 s before mounting it.")
+        } else {
+            sb.appendLine("Replays the raw data twice and measures how well the engine's gravity estimate follows the accelerometer direction while the phone is being rotated: with the gyro as recorded, and with its sign flipped.")
+            sb.appendLine()
+            sb.appendLine("- Rows used: ${asRecorded.first}")
+            sb.appendLine("- Mean gravity-tracking error, gyro as recorded: ${f(asRecorded.second, 1)} deg")
+            sb.appendLine("- Mean gravity-tracking error, gyro sign flipped: ${f(flipped.second, 1)} deg")
+            if (flipped.second < 0.7 * asRecorded.second) {
+                sb.appendLine("- Verdict: **SUSPECT** - the flipped gyro tracks gravity better, so this device's gyro/accelerometer axes do not follow the convention the engine assumes.")
+                warnings.add("Gyro sign self-check SUSPECT: engine's rotation convention may not match this device.")
+            } else {
+                sb.appendLine("- Verdict: convention OK (recorded gyro sign tracks gravity at least as well as the flipped one).")
+            }
+        }
+        sb.appendLine()
+
         // ---------------------------------------------------------- calibration heuristic
         sb.appendLine("## Phone-to-vehicle axis estimate (heuristic)")
         sb.appendLine()
@@ -172,6 +195,35 @@ object ReportGenerator {
         if (warnings.isEmpty()) sb.appendLine("None.") else warnings.distinct().forEach { sb.appendLine("- $it") }
         sb.appendLine()
         return sb.toString()
+    }
+
+    /** Mean angle (deg) between the engine's gravity estimate and the accelerometer direction while the phone is rotating. */
+    private fun gravityTrackingError(samples: List<RecordedSample>, flipGyro: Boolean): Pair<Int, Double> {
+        val engine = MotionEngine()
+        val sgn = if (flipGyro) -1f else 1f
+        var n = 0
+        var sum = 0.0
+        var rotatingUntil = Long.MIN_VALUE
+        for (r in samples) {
+            engine.addSample(r.ax, r.ay, r.az, sgn * r.gx, sgn * r.gy, sgn * r.gz, r.tMs)
+            val am = hypot(hypot(r.ax.toDouble(), r.ay.toDouble()), r.az.toDouble())
+            // Only rotation that actually moves gravity in the device frame is informative: remove the part of the
+            // gyro along the gravity direction (a car turning about the vertical tells us nothing about the sign).
+            val up = if (am > 1e-6) doubleArrayOf(r.ax / am, r.ay / am, r.az / am) else doubleArrayOf(0.0, 0.0, 1.0)
+            val along = r.gx * up[0] + r.gy * up[1] + r.gz * up[2]
+            val gm = hypot(hypot(r.gx - along * up[0], r.gy - along * up[1]), r.gz - along * up[2])
+            if (gm > 0.3) rotatingUntil = r.tMs + 500
+            if (r.tMs <= rotatingUntil && am in 9.2..10.4) {
+                val (ex, ey, ez) = engine.getEstimatedGravity()
+                val en = sqrt((ex * ex + ey * ey + ez * ez).toDouble())
+                if (en > 1e-6) {
+                    val cosA = ((ex * r.ax + ey * r.ay + ez * r.az) / (en * am)).coerceIn(-1.0, 1.0)
+                    sum += Math.toDegrees(kotlin.math.acos(cosA))
+                    n++
+                }
+            }
+        }
+        return n to (if (n > 0) sum / n else 0.0)
     }
 
     private fun signCheck(mean: Double, expected: Double): String = when {

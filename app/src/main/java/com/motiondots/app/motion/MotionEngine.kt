@@ -40,8 +40,11 @@ data class MotionState(
  *     a default assumes the phone is flat with its top toward the front (or upright facing the occupant).
  *  5. Short low-pass (~100 ms), dead-zone, tanh limiting.
  *
- * Known limits: gyroscope bias is not estimated (the accelerometer correction while static bounds it);
- * the axis is only learned from cornering, so straight-line-only driving keeps the default axis.
+ * Gyroscope bias is estimated online while the phone is still (low rotation rate and the accelerometer agrees
+ * with gravity) and subtracted from every gyro reading. A gap longer than 1 s in sensor delivery restarts the
+ * gravity estimate (the phone may have been moved while nothing was reported).
+ *
+ * Known limits: the axis is only learned from cornering, so straight-line-only driving keeps the default axis.
  */
 class MotionEngine {
     // gravity estimate in device coordinates (m/s^2), pointing UP like the accelerometer reading at rest
@@ -54,12 +57,24 @@ class MotionEngine {
     private var ey = 0.0
     private var ez = 0.0
 
+    // gyroscope bias estimate, device coordinates (rad/s), and a short-term mean of the raw gyro
+    private var bx = 0.0
+    private var by = 0.0
+    private var bz = 0.0
+    private var mx = 0.0
+    private var my = 0.0
+    private var mz = 0.0
+    private var amx = 0.0   // short-term mean of the accelerometer
+    private var amy = 0.0
+    private var amz = 0.0
+
     private var filtForward = 0.0
     private var filtLateral = 0.0
 
     private var lastTs: Long? = null
     private var elapsed = 0.0       // seconds since first sample
     private var highResTime = 0.0   // seconds the accel/gravity residual has been large
+    private var warmStart = 0.0     // elapsed time of the last (re)start of the gravity estimate
 
     // constants
     private val gravityTau = 8.0          // seconds, accelerometer gravity correction when it looks like gravity
@@ -72,12 +87,21 @@ class MotionEngine {
     private val axisForgetTau = 900.0     // seconds
     private val axisCalibratedThreshold = 0.25
     private val axisFullConfidence = 1.5
+    private val maxGapSeconds = 1.0       // longer silence restarts the gravity estimate
+    private val biasTauFast = 1.5         // seconds, bias estimate time constant during the first 10 s
+    private val biasTau = 8.0
+    private val biasFastSeconds = 10.0
+    private val biasMax = 0.05            // rad/s clamp
+    private val biasStillSteady = 0.015   // rad/s: gyro must be steady (deviation from its short-term mean)
+    private val biasStillAccel = 0.1      // m/s^2: accelerometer must be steady too
+    private val biasStillMax = 0.05       // rad/s: and within this of the current bias estimate
 
     fun reset() {
         gx = 0.0; gy = 0.0; gz = 9.80665
         ex = 0.0; ey = 0.0; ez = 0.0
+        bx = 0.0; by = 0.0; bz = 0.0; mx = 0.0; my = 0.0; mz = 0.0; amx = 0.0; amy = 0.0; amz = 0.0
         filtForward = 0.0; filtLateral = 0.0
-        lastTs = null; elapsed = 0.0; highResTime = 0.0
+        lastTs = null; elapsed = 0.0; highResTime = 0.0; warmStart = 0.0
     }
 
     /** Expose the current gravity estimate for diagnostics/tests (m/s^2) */
@@ -97,17 +121,24 @@ class MotionEngine {
         timestampMs: Long
     ): MotionState {
         val ax = accelX.toDouble(); val ay = accelY.toDouble(); val az = accelZ.toDouble()
-        val wx = gyroX.toDouble(); val wy = gyroY.toDouble(); val wz = gyroZ.toDouble()
+        // bias-corrected angular velocity
+        val wx = gyroX - bx; val wy = gyroY - by; val wz = gyroZ - bz
 
         val last = lastTs
         val first = last == null
-        val dt = if (first) 0.0 else ((timestampMs - last!!) / 1000.0).coerceAtLeast(0.0)
+        val rawDt = if (first) 0.0 else ((timestampMs - last!!) / 1000.0).coerceAtLeast(0.0)
+        val restart = first || rawDt > maxGapSeconds
+        val dt = if (restart) 0.0 else rawDt
         lastTs = timestampMs
-        elapsed += dt
+        elapsed += rawDt
 
-        if (first) {
-            // Assume the phone starts at rest: the first reading IS gravity.
+        if (restart) {
+            // First sample, or sensors were silent for a while: assume the phone is at rest and the reading IS gravity.
             gx = ax; gy = ay; gz = az
+            mx = gyroX.toDouble(); my = gyroY.toDouble(); mz = gyroZ.toDouble()
+            amx = ax; amy = ay; amz = az
+            warmStart = elapsed
+            highResTime = 0.0
         }
 
         val gyroMag = sqrt(wx * wx + wy * wy + wz * wz)
@@ -138,9 +169,25 @@ class MotionEngine {
             val rx = ax - gx; val ry = ay - gy; val rz = az - gz
             val res = sqrt(rx * rx + ry * ry + rz * rz)
             if (res > 0.5) highResTime += dt else highResTime = max(0.0, highResTime - 2 * dt)
+            // Gyroscope bias: while the phone is not rotating, whatever the gyro reports is bias. Not rotating is judged
+            // from the sensors alone (not from the gravity estimate, which a large bias would corrupt and so deadlock
+            // the learning): gyro steady, accelerometer steady (stopped, or cruising/plateau accel with no turn),
+            // and a bias-sized reading. Steady slow curves below the limit are absorbed too, but they carry little
+            // cornering evidence anyway.
+            val gdev = sqrt((gyroX - mx) * (gyroX - mx) + (gyroY - my) * (gyroY - my) + (gyroZ - mz) * (gyroZ - mz))
+            val adev = sqrt((ax - amx) * (ax - amx) + (ay - amy) * (ay - amy) + (az - amz) * (az - amz))
+            val am = (dt / 0.3).coerceIn(0.0, 1.0)
+            mx += (gyroX - mx) * am; my += (gyroY - my) * am; mz += (gyroZ - mz) * am
+            amx += (ax - amx) * am; amy += (ay - amy) * am; amz += (az - amz) * am
+            if (gdev < biasStillSteady && adev < biasStillAccel && gyroMag < biasStillMax) {
+                val ab = (dt / (if (elapsed < biasFastSeconds) biasTauFast else biasTau)).coerceIn(0.0, 1.0)
+                bx = (bx + (gyroX - bx) * ab).coerceIn(-biasMax, biasMax)
+                by = (by + (gyroY - by) * ab).coerceIn(-biasMax, biasMax)
+                bz = (bz + (gyroZ - bz) * ab).coerceIn(-biasMax, biasMax)
+            }
             val mod = 1.0 + gyroMag * 5.0
             val alpha: Double
-            if (elapsed < warmupSeconds) {
+            if (elapsed - warmStart < warmupSeconds) {
                 alpha = (dt / (warmupTau * mod)).coerceIn(0.0, 1.0)
             } else {
                 val floor = 0.02 + 0.5 * min(1.0, highResTime / 30.0)
@@ -197,7 +244,7 @@ class MotionEngine {
         val lateralRaw = hx * rxv + hy * ryv + hz * rzv
 
         // 5) initial low-pass filter (~100ms)
-        if (first) {
+        if (restart) {
             filtForward = forwardRaw
             filtLateral = lateralRaw
         } else if (dt > 0.0) {

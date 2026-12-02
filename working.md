@@ -193,3 +193,7 @@ Summary of diagnostic findings (short):
 ## Engine fixes (2026-12-01)
 
 - MotionEngine rewritten for the Level 1 findings; see DECISIONS.md and the update section of LEVEL1_RESULTS.md. Simulated only; needs a real drive to confirm.
+
+## Round 2 adversarial testing (2026-12-02)
+
+- EngineRobustnessTest added; found and fixed gyro-bias and sensor-gap defects; report gained a gyro-sign self-check. See DECISIONS.md. Simulation only.

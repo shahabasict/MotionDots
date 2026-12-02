@@ -12,6 +12,7 @@ CSV format: see `RecordingCsv.kt`. `#` lines are metadata, then header `t_ms,ax,
 1. Get the app onto the phone: build from source (`./gradlew assembleDebug`; note `gradle/wrapper/gradle-wrapper.jar` is gitignored, so run `gradle wrapper --gradle-version 7.6.6` once, or open the project in Android Studio; needs JDK 17 and Android SDK platform 33), then `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 2. Open the app -> **Diagnostics** tab -> scroll to the **Record test session** card.
 3. Fill in *Session name* (no spaces needed), *How the phone is placed* (be specific: e.g. "flat on dash, top toward front" or "in cradle, portrait, pitched 30 deg"), optional notes.
+   **Before mounting the phone** (recommended, once per session): tap START RECORDING first, hold the phone still for ~5 s, then tilt/rotate it slowly by hand through about 90 degrees in a few directions for ~10 s, then place it in its mount and keep it still for ~10 s. This lets the report verify the gyro/accelerometer sign convention on this device (see *Sensor convention self-check* below) and lets the engine learn gyroscope bias.
 4. Tap **START RECORDING**. Keep the app open on this screen with the screen on (the app keeps it awake). Sensors are throttled in the background, and there is no foreground service yet.
 5. Drive/perform the manoeuvres. Tap the marker button **at the start** of each real manoeuvre: ACCEL (pull away / accelerate in a straight line), BRAKE, LEFT (left turn), RIGHT (right turn), BUMP, STEADY (constant speed). Suggested script: 30 s stationary -> ACCEL -> STEADY -> BRAKE -> LEFT -> RIGHT -> stop. Do each at least 3 times if possible, and straight-line ACCEL/BRAKE without steering.
 6. Tap **STOP AND SAVE**. Leaving the Diagnostics tab also saves automatically.
@@ -34,6 +35,7 @@ This writes `<csv>_analysis.md` beside the CSV: the report as recorded, followed
 
 ## How to read the report
 - **Data quality**: rows/s should be ~100+ (two events per ~50 Hz period). Low rate or big gaps => sensors throttled.
+- **Sensor convention self-check**: replays the raw data with the gyro as recorded and with its sign flipped, and shows which one tracks gravity better while the phone is being tilted by hand. `SUSPECT` means this device does not follow the convention the engine assumes: report it, do not trust the other numbers. 'Not enough hand rotation' means the tilting step above was skipped.
 - **Axis estimate**: angle between the principal axis of straight-line acceleration and the engine's forward axis. Large angle => engine's hard-wired axis assumption is wrong for this mount (Level 1 finding 1).
 - **Markers table / sign check**: compares the engine's sign convention with what actually happened. MISMATCH rows are the key evidence for calibration.
 - **Warnings**: auto-generated list of problems.

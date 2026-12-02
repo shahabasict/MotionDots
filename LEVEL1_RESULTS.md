@@ -348,3 +348,10 @@ Same scenarios, but each drive starts with one 6 s left turn so the engine can l
 
 
 
+
+
+---
+
+# ROUND 2 (2026-12-02): adversarial testing found two more defects
+
+See DECISIONS.md for the full entry. Summary: gyro bias (0.004 rad/s gave persistent false felt force up to 0.82) and a pause in sensor delivery (false force 2.75 after resuming) were real defects, both fixed in the engine (online bias estimation; restart after a gap > 1 s). The independent gyro-sign check on 5 arbitrary axes, calibration under trail braking, hand motion before the first turn and sensor-rate independence all passed. The recording report gained a gyro-sign self-check so the first real recording can confirm or refute the convention assumption shared by the engine and simulator. Suite: 43 tests.

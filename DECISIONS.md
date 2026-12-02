@@ -67,3 +67,16 @@ Running record of important decisions and setup steps. Append new entries at the
 - Tests updated: old unit tests that assumed device -Y = forward or a first-sample step were rewritten; 3 ignored findings tests activated; tilt, calibration and regression tests added. 30 tests pass.
 - Not verified on a real device. Details: LEVEL1_RESULTS.md (update section).
 
+
+## 2026-12-02 - Round 2: adversarial testing before pushing
+
+- Reason: the engine and its simulator were written by the same author with the same assumptions, so passing tests proved the design, not its correctness. Added `EngineRobustnessTest` (10 tests) aimed at flaws the scenarios could share with the engine.
+- Passed on the first run (good evidence): gyro sign on 5 arbitrary axes against an independently written rotation integrator (gravity within 4 deg), trail-braking/accelerating inside turns does not skew the learned axis, hand motion before the drive does not prevent correct calibration (6 random seeds), results independent of sensor rate (50/100/200 Hz, interleaved delivery).
+- FAILED and fixed (2 real defects):
+  1. **Gyro bias.** A 0.004 rad/s offset (about 0.23 deg/s, typical consumer MEMS) gave persistent false felt force up to 0.82 and weakened a real launch to -1.20 (should be about -1.75). Cause: the gated gravity correction cannot hold bias drift (the old engine could not either). Fix: online gyro-bias estimate. Learned when the gyro and accelerometer are both steady and the reading is bias-sized (<= 0.05 rad/s); stillness is judged from the raw sensors, NOT from the gravity estimate, because a first attempt that required a small gravity residual deadlocked on large bias. Now handled up to 0.02 rad/s per axis (tested).
+  2. **Sensor pause.** After a 10 s gap in samples with the phone tilted meanwhile, false felt force of 2.75 persisted 3 s after resuming. Fix: a gap longer than 1 s restarts the gravity estimate (like a first sample) with the fast-convergence window.
+- Side effect checked: bias learning can absorb slow steady curves. Measured: a 1.25 m/s^2 highway curve still calibrates a reversed phone correctly (confidence 0.25, lower than 1.0 for a city turn). Added as a regression test. Known trade-off.
+- Closed the shared-assumption blind spot: the recording report now has a **sensor convention self-check**. It replays the raw data with the gyro as recorded vs sign-flipped and says which tracks gravity better while the phone is tilted by hand (SUSPECT if the flipped one wins). Only tilting rotation counts (turning about the vertical does not move gravity, so it proves nothing; a first version counted car turns and could have claimed "OK" from empty evidence). RECORDING.md now asks for a ~10 s hand-tilt before mounting.
+- Sample recording regenerated with the fixed engine.
+- Tests: 43 total (8 engine, 14 simulation, 10 robustness, 11 recording; 1 skipped = env-gated analysis). Build OK.
+- Not verified on a real device. Remaining known limits: straight-line-only drives never calibrate; unusual mounts are wrong until the first turn; absorbed slow curves; simulation only.

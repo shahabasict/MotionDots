@@ -80,3 +80,9 @@ Running record of important decisions and setup steps. Append new entries at the
 - Sample recording regenerated with the fixed engine.
 - Tests: 43 total (8 engine, 14 simulation, 10 robustness, 11 recording; 1 skipped = env-gated analysis). Build OK.
 - Not verified on a real device. Remaining known limits: straight-line-only drives never calibrate; unusual mounts are wrong until the first turn; absorbed slow curves; simulation only.
+
+## 2026-12-02 - mac.md: instructions for the Mac device-test agent
+
+- Added `mac.md`: what the Mac agent needs (git push access, JDK 17, Android SDK platform 33 / build-tools 33.0.2 / platform-tools, Gradle to regenerate the missing wrapper jar, phone with USB debugging), how to build/test, inspect and install on the phone, four test sessions (A stationary, B hand tilt = gyro-sign check, C desk push optional, D real vehicle optional), how to analyse CSVs with `MOTIONDOTS_CSV`, and how to write `MAC_REPORT.md`.
+- Decisions: the user only plugs in the phone and does physical movements; the agent automates everything else (adb + uiautomator) and falls back to asking the user for taps if automation is flaky. Results go to `device-results/<date>_<model>/` pushed on a NEW branch `device-results/<date>-<model>`, never `main`, and the agent must not change source code (it reports findings). SDK license acceptance is left to the human. If the push fails the agent zips the folder to the Desktop.
+- Session B (hand tilt) is flagged as the most important: it verifies the gyro/accelerometer sign convention the engine and simulator both assume.

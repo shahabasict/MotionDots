@@ -2,6 +2,8 @@
 
 No AI agent needed. You plug in an Android phone, run one command, follow the spoken/printed prompts, and bring back one zip.
 
+> **`devtest/run.sh` is not in this repo yet.** A corporate proxy on the development machine blocks pushing `.sh` files (see `DECISIONS.md`, 2026-12-23). Until that is solved, the scripts are provided as written **prompts**: `devtest/run.txt` (the runner), `devtest/test/mock-adb.txt` and `devtest/test/selftest.txt` (optional self-test). Paste each `.txt` into an LLM chat, save the code it returns as the matching `.sh` file next to it (`chmod +x` them), then follow the steps below. A generated script is not the one that was tested here, so run `bash devtest/test/selftest.sh` first; it needs no phone.
+
 ## Before you start (about 5 minutes, once)
 
 1. **Phone**: Settings > About phone > tap *Build number* 7 times > back > *Developer options* > **USB debugging ON**.

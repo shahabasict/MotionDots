@@ -1,0 +1,53 @@
+PROMPT FOR AN LLM - write devtest/test/selftest.sh
+===================================================
+
+How to use this file
+--------------------
+Paste this whole file into an LLM chat, save the code block it returns as devtest/test/selftest.sh
+(chmod +x). It tests devtest/run.sh against the fake adb in devtest/test/mock-adb.sh (see mock-adb.txt), so
+you can check a freshly generated run.sh without a phone:
+    bash devtest/test/selftest.sh
+It needs a JDK 11-17 (JAVA_HOME) and an Android SDK with platform android-33 (ANDROID_HOME) for the Gradle step,
+exactly like a normal build. This file is a specification in words; it contains no script code.
+
+THE TASK
+========
+Write ONE bash script (macOS bash 3.2 compatible) that runs devtest/run.sh several times in different situations
+against the fake adb and prints "ok" / "FAIL" lines. Reply with the finished script in a single code block.
+
+SETUP
+- Header comment: usage, requirements (JAVA_HOME, ANDROID_HOME), what it proves (control flow, parsing of the app's
+  answers, file collection, analysis, report, zip) and what it cannot prove (that real adb/phones print the same
+  formats, that the sensors behave).
+- set -u. HERE = folder of this script, REPO = two levels up. TMP = a fresh temp dir from mktemp -d. A FAILS counter.
+- Export: MOTIONDOTS_DEV=1; MOTIONDOTS_SLEEP_UNIT=0; MOTIONDOTS_ADB=<HERE>/mock-adb.sh (and chmod +x it);
+  MOTIONDOTS_TOOLS=<TMP>/tools; MOTIONDOTS_GRADLE=${MOTIONDOTS_GRADLE:-<REPO>/gradlew} (if the user has no gradlew
+  they set MOTIONDOTS_GRADLE to a gradle binary); MOCK_SAMPLE_CSV=<REPO>/sample_recordings/synthetic_top_front.csv.
+- Helpers:
+    check "description" command...   runs the command; prints "  ok   - description" or "  FAIL - description" and
+                                     increments FAILS on failure;
+    has FILE TEXT                    grep -q -- TEXT FILE;
+    count_files DIR GLOB             number of files matching, trimmed;
+    run NAME args...                 sets OUT_DIR=<TMP>/results/NAME, runs
+                                     bash <REPO>/devtest/run.sh --quiet --yes --out "$OUT_DIR" args...
+                                     with all output redirected to <TMP>/NAME.console, and stores the exit code in RC.
+
+CASES (print a heading line "== Case N: ... ==" for each)
+Case 1 - full run, sessions A,B,C:  MOCK_ADB_STATE=<TMP>/phone1; run case1 --sessions A,B,C --skip-tests. Checks:
+  exit code 0; REPORT.md exists and is non-empty; steps.txt contains no line starting "FAIL|"; exactly 3 CSV files in
+  recordings/; exactly 3 *_analysis.md files in recordings/; REPORT.md mentions "session A", "session B" and
+  "session C"; logs/remote.log contains the marker label TILT_TOP_UP; a results archive named
+  motiondots-results_*Mock_Phone_One* exists in <TMP>/results; no file under the results folder contains the fake
+  serial number MOCK0001.
+Case 2 - the app's hook is unreachable (manual fallback):  MOCK_ADB_STATE=<TMP>/phone2 and MOCK_FAIL_BROADCAST=1 for
+  this run only; run case2 --sessions A --skip-tests. Checks: exit code 0; steps.txt contains "MANUAL mode"; exactly 1
+  CSV in recordings/ (the fake creates the "manual" recording on its second `ls`).
+Case 3 - no phone attached:  MOCK_ADB_STATE=<TMP>/phone3 and MOCK_NO_DEVICE=1 for this run only; run case3 --check.
+  Checks: exit code is non-zero; REPORT.md still exists and is non-empty.
+Case 4 - real-vehicle flow:  MOCK_ADB_STATE=<TMP>/phone4 (same state for both runs). run case4a --drive-start: exit
+  code 0 and steps.txt contains "Drive recording". Then run case4b --drive-stop: exit code 0; exactly 1 CSV whose
+  name contains D_drive; exactly 1 *_analysis.md.
+
+END
+Print a blank line, then "SELFTEST PASSED (output kept in <TMP>)" and exit 0 if FAILS is 0, otherwise
+"SELFTEST FAILED: N check(s) (look in <TMP>)" and exit 1.

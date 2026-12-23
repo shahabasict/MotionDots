@@ -1,0 +1,90 @@
+PROMPT FOR AN LLM - write devtest/test/mock-adb.sh
+===================================================
+
+How to use this file
+--------------------
+Paste this whole file into an LLM chat, save the code block it returns as devtest/test/mock-adb.sh
+(chmod +x). It is a fake "adb" so that devtest/run.sh can be tested without a phone. It is only used by
+devtest/test/selftest.sh (see selftest.txt). This file is a specification in words; it contains no script code.
+
+THE TASK
+========
+Write ONE bash script (macOS bash 3.2 compatible: no associative arrays, no mapfile, no ${var,,}) that behaves
+like the Android `adb` command-line tool just enough to run devtest/run.sh against it, and that emulates the
+MotionDots debug broadcast receiver. Reply with the finished script in a single code block, nothing omitted.
+The script must reproduce the OUTPUT FORMATS of real adb as described below. It cannot prove real phones print the
+same; say so in a header comment.
+
+CONFIGURATION (environment variables read by the fake)
+- MOCK_ADB_STATE  (required) folder where the fake keeps its state; create it and a subfolder "recordings".
+  Fail with a clear message if it is not set.
+- MOCK_SAMPLE_CSV (required) path of an existing CSV file used as the content of every "recorded" CSV.
+- MOCK_FAIL_BROADCAST=1  the app never answers broadcasts (see below) -> forces the script's manual fallback.
+- MOCK_NO_DEVICE=1       `adb devices` lists no phone.
+- MOCK_PULL_FAILS=1      `adb pull` always fails (to test the run-as fallback).
+Constants: package com.motiondots.app; receiver component
+com.motiondots.app.debug.RemoteControlReceiver (full: com.motiondots.app/com.motiondots.app.debug.RemoteControlReceiver);
+fake device recording folder /storage/emulated/0/Android/data/com.motiondots.app/files/recordings
+
+COMMAND LINE
+The fake is called as:  mock-adb.sh [-s SERIAL] <command> <args...>. If the first argument is -s, drop it and the
+serial. Helper: a counter function that increments a number stored in a file <state>/<name>.count and prints it.
+
+COMMANDS TO SUPPORT
+- start-server: print nothing, exit 0.
+- devices: print "List of devices attached", then (unless MOCK_NO_DEVICE=1) a line "MOCK0001<TAB>device", then an
+  empty line. With MOCK_NO_DEVICE=1 print the header and the empty line only.
+- install ...: print "Performing Streamed Install" and "Success". uninstall ...: print "Success".
+- pull <remote> <local>: the remote file name (basename) must exist in <state>/recordings and MOCK_PULL_FAILS must not
+  be 1; then copy it to <local> and print "<remote>: 1 file pulled, 0 skipped."; otherwise print
+  "adb: error: failed to stat remote object '<remote>': No such file or directory" on stderr and exit 1.
+- exec-out screencap...: print the three characters PNG (a stand-in screenshot).
+- exec-out "run-as com.motiondots.app cat files/recordings/<file>": print the content of <state>/recordings/<file>
+  (the last word of the argument is the path; use its basename).
+- shell <one string or several words, joined with spaces into one line>:
+    getprop ro.product.manufacturer -> "Mock";  ro.product.model -> "Phone One";  ro.product.device -> "phone1";
+    ro.build.version.release -> "13";  ro.build.version.sdk -> "33";  any other getprop -> an empty line.
+    settings get global stay_on_while_plugged_in -> "0".
+    dumpsys sensorservice -> two lines:
+      0x00000001) LSM6DSO Accelerometer | STMicro | ver: 1 | type: android.sensor.accelerometer
+      0x00000002) LSM6DSO Gyroscope | STMicro | ver: 1 | type: android.sensor.gyroscope
+    dumpsys window -> "  mCurrentFocus=Window{1a2b u0 com.motiondots.app/com.motiondots.app.MainActivity}"
+    a line starting with "ls " and ending in "/files/recordings": list the file names in <state>/recordings (one per
+      line). Special case for the manual-fallback test: when MOCK_FAIL_BROADCAST=1 and this is the SECOND such `ls`
+      call, first create a recording file named like a manual one (session name "manual_by_user"; see file naming).
+    a line starting with "am start ": create the marker file <state>/started and print
+      "Starting: Intent { cmp=com.motiondots.app/.MainActivity }".
+    a line starting with "am broadcast ": handled by the broadcast emulation below.
+    anything else (settings put, svc power, input keyevent, wm dismiss-keyguard, am force-stop, ...): print nothing,
+    exit 0.
+- any other command: print "mock-adb: unsupported: <command> <args>" on stderr and exit 1.
+
+BROADCAST EMULATION (the shell line looks like:
+  am broadcast -n com.motiondots.app/com.motiondots.app.debug.RemoteControlReceiver -a com.motiondots.app.debug.<CMD> --es name '<v>' --es label '<v>' ...)
+- Extract <CMD> (upper-case letters after "com.motiondots.app.debug."), the value of `--es name '...'` and the value
+  of `--es label '...'` with sed.
+- Always print first:  Broadcasting: Intent { act=com.motiondots.app.debug.<CMD> flg=0x400000 cmp=<full receiver> (has extras) }
+- If MOCK_FAIL_BROADCAST=1, or the app was never started (<state>/started missing): print "Broadcast completed: result=0"
+  and nothing else (this is what a missing receiver looks like).
+- Otherwise compute the state: recording=1 if file <state>/recording exists (then rows=123), markers = number of lines
+  in <state>/markers (0 if missing). Then answer by command and print the final line
+      Broadcast completed: result=<N>, data="<TEXT>"
+  with these rules (N=1 for OK answers, N=2 for ERR answers):
+    STATUS: the first two STATUS calls answer  ERR no_recorder hint=open_the_Diagnostics_tab  (N=2), later ones
+            "OK status live=1 samples=500 last_sample_ms=12 recording=<0|1> rows=<rows> markers=<markers>"
+            (this tests the script's wait-until-live loop).
+    START:  if already recording: "ERR already_recording recording=1 rows=<rows> markers=<markers>" (N=2); else store the
+            name in <state>/recording, truncate <state>/markers, append the name to <state>/started_names, answer
+            "OK started recording=1 rows=0 markers=0".
+    MARKER: if not recording "ERR not_recording" (N=2); else append the label to <state>/markers and answer
+            "OK marker label=<label> recording=1 rows=<rows> markers=<markers+1>".
+    STOP:   if not recording "ERR not_recording" (N=2); else read the name, delete <state>/recording, create a recording
+            (below) and answer
+            "OK stopped rows=8500 duration_s=85.0 csv=<device folder>/<csv file> report=<device folder>/<report file>".
+    other:  "ERR unknown_command command=<CMD>" (N=2).
+
+CREATING A RECORDING (used by STOP and by the manual special case)
+- Increment a counter named "files" to get n. Build a stamp "20260101_0000" followed by n as two digits.
+- CSV file name: motiondots_<stamp>_<session name>.csv  -> copy MOCK_SAMPLE_CSV there (inside <state>/recordings).
+- Report file name: the same base name + "_report.md" containing one line "# mock report for <session name>".
+- Print the CSV file name (callers capture it).

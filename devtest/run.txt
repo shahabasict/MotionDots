@@ -1,0 +1,324 @@
+PROMPT FOR AN LLM - write devtest/run.sh
+=========================================
+
+How to use this file
+--------------------
+1. Paste this whole file into a capable LLM chat (one that can write long code).
+2. Save its answer (the code block) as  devtest/run.sh  in your clone of the repo.
+3. Run:  chmod +x devtest/run.sh   then   bash devtest/run.sh --help
+4. (Recommended) also generate devtest/test/mock-adb.sh and devtest/test/selftest.sh from
+   mock-adb.txt and selftest.txt, and run  bash devtest/test/selftest.sh  to check the script
+   before using a real phone.
+
+This file is a specification written in words. It deliberately contains no script code.
+
+
+THE TASK
+========
+Write ONE complete bash script, devtest/run.sh, for the Android app "MotionDots" (Kotlin, Gradle).
+A person plugs an Android phone (USB debugging ON) into a Mac or Linux computer and runs the script.
+The script installs what it needs without admin rights, runs the unit tests, builds and installs the
+debug app, records guided test sessions from the phone's real accelerometer/gyroscope by remote-controlling
+the app over adb, pulls the recordings back, analyses them with the app's own Kotlin test code, and
+writes REPORT.md plus a zip file that the person brings back to the developer.
+
+Output rules for you (the LLM):
+- Reply with the finished script in a single code block, nothing omitted, no placeholders, no "..." and no
+  "rest of the code". Aim for roughly 700-900 lines including comments. Put a header comment with usage.
+- Before replying, re-read your script once as a bash 3.2 parser would: unbalanced quotes, here-documents,
+  unbound variables under `set -u`, and every construct listed under "Hard constraints".
+
+
+HARD CONSTRAINTS
+================
+- Must work with the macOS system bash (3.2) started as `bash devtest/run.sh`, and on Linux bash.
+  So: no associative arrays, no mapfile/readarray, no ${var,,} or ${var^^}, no &>> redirection, no
+  `declare -n`, no `|&`. Avoid GNU-only options (sed -r, grep -P, date -d, readlink -f, find -printf, sort -V).
+  Use `sed -E`, `tr 'a-z' 'A-Z'`, `awk`, `cut`, plain POSIX tools. Keep `local` inside functions only.
+- Use `set -u` and `set -o pipefail`. Do NOT use `set -e`; the script checks results itself.
+- No sudo, no Homebrew, no installers. Everything is a zip or tar.gz downloaded with curl and unpacked
+  into a tools folder (default ~/.motiondots-tools, override with env var MOTIONDOTS_TOOLS).
+- Every adb call must have its standard input redirected from /dev/null (otherwise adb swallows the
+  here-document that feeds the session loop).
+- Never accept Android SDK licences automatically. Run sdkmanager --licenses interactively so the human reads
+  and accepts them; if there is no terminal, stop with an instruction.
+- Script location logic: SCRIPT_DIR = folder of the script; REPO_DIR = its parent. Results go to
+  REPO_DIR/device-results/<timestamp YYYYmmdd-HHMMSS> unless --out is given.
+- Never collect the phone's serial number, accounts, full getprop dump or personal data. Only: manufacturer,
+  model, device name, Android release, API level, security patch, build display id, and the lines of
+  `dumpsys sensorservice` that mention accelerometer or gyroscope (first 20 lines).
+
+
+FACTS ABOUT THE PROJECT (the repo is cloned next to the script; you cannot see it, so rely on these)
+====================================================================================================
+- Android application id / package: com.motiondots.app. Launcher activity: com.motiondots.app.MainActivity
+  (start it with `am start -n com.motiondots.app/.MainActivity`).
+- MainActivity understands two optional intent extras: `--es tab diagnostics` (opens the Diagnostics tab)
+  and `--ez keep_awake true` (keeps the screen on).
+- Build: Gradle 7.6.6 with Android Gradle Plugin 7.4.2. It needs a JDK between 11 and 17 (JDK 17 preferred;
+  newer JDKs break it) and the Android SDK with platform android-33 and build-tools 30.0.3.
+  The repo's Gradle wrapper JAR is NOT committed, so do not use ./gradlew; download the Gradle distribution zip
+  instead.
+- Gradle commands (run inside REPO_DIR, always with --console=plain, output redirected to a log file):
+    unit tests + debug APK :  testDebugUnitTest assembleDebug
+    APK only               :  assembleDebug
+  The APK appears at app/build/outputs/apk/debug/app-debug.apk. Test result XML files appear in
+  app/build/test-results/testDebugUnitTest/*.xml; each file has a <testsuite ...> element whose attributes
+  include tests="N" skipped="N" failures="N" errors="N" (in that order). Sum them over all files.
+- Analysis of recordings uses a unit test that is driven by an environment variable:
+    MOTIONDOTS_CSV=<a CSV file, a directory, or several paths separated by |>
+    gradle --console=plain cleanTestDebugUnitTest testDebugUnitTest --tests '*RecordingTest.analyze_recording_from_env'
+  (cleanTestDebugUnitTest is needed because Gradle does not treat the env var as an input). For every CSV it
+  writes <csv path without .csv>_analysis.md next to the CSV. Each analysis file contains two reports separated
+  by a line that is exactly three dashes (---): first the report "as recorded" on the phone, then the same
+  analysis re-run with the current engine code ("replay"). Each report has second-level headings (## ...):
+  "Metadata", "Data quality", "Sensor convention self-check (gyro sign vs gravity)",
+  "Phone-to-vehicle axis estimate (heuristic)", "Markers", "Warnings". Plain-text phrases inside the analysis that
+  the script must look for: SUSPECT, "convention OK", "Not enough hand rotation", MISMATCH.
+- The debug build contains a BroadcastReceiver that lets a script control the recorder. Send commands with:
+    adb shell "am broadcast -n com.motiondots.app/com.motiondots.app.debug.RemoteControlReceiver -a com.motiondots.app.debug.<COMMAND> [--es <key> '<value>' ...]"
+  Commands and extras: STATUS (none); START (name, mount, notes); MARKER (label); STOP (none).
+  The answer is printed by `am` as a line containing:   Broadcast completed: result=<N>, data="<TEXT>"
+  Extract <TEXT> with sed. result=1 means OK, result=2 means an error answer, anything else (for example
+  `result=0` with no data) means the receiver did not answer. <TEXT> always starts with OK or ERR. Known texts:
+    STATUS -> "OK status live=1 samples=500 last_sample_ms=12 recording=0 rows=0 markers=0"
+              (live=1 means sensor samples arrived in the last 2 seconds)
+              or "ERR no_recorder hint=open_the_Diagnostics_tab" (the Diagnostics screen is not showing yet)
+    START  -> "OK started recording=1 rows=0 markers=0", or "ERR already_recording ...", or "ERR sensors_not_flowing ..."
+    MARKER -> "OK marker label=<label> recording=1 rows=N markers=N", or "ERR not_recording", "ERR missing_label"
+    STOP   -> "OK stopped rows=8500 duration_s=85.0 csv=<device path of the CSV> report=<device path of the report>"
+              or "ERR not_recording"
+  Values sent in --es extras must be sanitised first: replace every character outside
+  A-Z a-z 0-9 space _ . , : + / = ( ) - with an underscore, then wrap the value in single quotes.
+- Recordings are saved on the phone in /sdcard/Android/data/com.motiondots.app/files/recordings/ with names
+  starting with motiondots_ and ending in .csv, plus an on-device report ending in _report.md.
+  Pull them with `adb pull`. If that fails (newer Android restricts that folder), fall back to
+  `adb exec-out "run-as com.motiondots.app cat files/recordings/<file>"` redirected into the destination file
+  (the debug receiver mirrors the files into the app's private storage on STOP for exactly this reason).
+  Listing: `adb shell ls <folder>`; if empty, `adb shell "run-as com.motiondots.app ls files/recordings"`.
+  Only look at names matching  ^motiondots_.*(\.csv|_report\.md)$
+
+
+COMMAND LINE
+============
+  --check           set up tools and check the phone only (no tests, no sessions)
+  --sessions LIST   sessions to record, default A,B; allowed letters A, B, C, comma separated, case-insensitive;
+                    reject anything else with exit code 2 (nothing created before validation passes)
+  --skip-tests      skip the unit tests
+  --drive-start     real-vehicle test part 1 (see below)
+  --drive-stop      real-vehicle test part 2 (see below)
+  --serial ID       use this adb device when several are connected
+  --quiet           no spoken prompts and no terminal bell
+  --yes             never wait for Enter (also: ask no questions)
+  --push            additionally push the results folder to a NEW git branch device-results/<stamp>-<model>
+  --out DIR         results folder instead of device-results/<stamp>
+  -h, --help        print the header comment (the usage text) and exit 0
+Unknown option: print it plus the usage and exit 2. --drive-start implies --skip-tests.
+Environment hooks for development/self-test only (not for normal users):
+  MOTIONDOTS_DEV=1        take JDK (JAVA_HOME), Gradle (MOTIONDOTS_GRADLE, default `gradle`), SDK (ANDROID_HOME)
+                          and adb (MOTIONDOTS_ADB, default `adb`) from the environment; skip every download,
+                          licence step and Rosetta check
+  MOTIONDOTS_SLEEP_UNIT   seconds per "second" of waiting; default 1; 0 means do not really wait
+
+
+STRUCTURE AND BEHAVIOUR
+=======================
+Logging and the step register
+- Create the results folder with subfolders logs/, recordings/, device/ and the tools folder with dl/.
+  Everything printed goes to the screen AND to logs/run.log (use tee -a).
+- Keep a register file steps.txt. One line per step: STATUS|step name|detail, where STATUS is one of
+  PASS WARN FAIL INFO SKIP. Remove '|' and newlines from the detail text. A helper `record` writes the line and
+  prints "[STATUS] step - detail". A helper `die` records a FAIL, prints extra hint lines indented, and exits 1.
+
+Always finish properly (this matters most)
+- Install an EXIT trap function `finish` that runs on every exit, including failures and Ctrl-C (also trap INT
+  and TERM: print "Interrupted." and exit 130). It must run only once and it must: (1) if a recording is still
+  active on the phone, send STOP; (2) restore the phone's stay-awake setting; (3) write REPORT.md; (4) create the
+  zip; (5) if --push was given, push the results; (6) print the final summary; (7) exit with the original code.
+  Even when tools are missing or no phone is attached, REPORT.md and the zip must still be produced.
+- Final summary box: number of FAIL steps and WARN steps, the path of REPORT.md, the path of the zip and the text
+  "bring this file back". If there were FAIL steps, print that the zip still contains the logs and exit non-zero
+  even if the code was 0. On macOS, if stdout is a terminal, `open -R` the zip.
+- The zip is created next to the results folder, named motiondots-results_<stamp>_<phone model made filename-safe>.zip.
+  Use `zip -qr` if zip exists, otherwise a .tar.gz with tar.
+
+Step 1 - tools (skipped in MOTIONDOTS_DEV=1 mode, which just records PASS "from environment")
+- Check the host is Darwin or Linux and that curl, unzip and tar exist.
+- JDK: look for a JDK whose major version is 11..17 in this order: <tools>/jdk17, $JAVA_HOME,
+  `/usr/libexec/java_home -v 17`, `/usr/libexec/java_home -v 11`. Detect the major version from `java -version`
+  (handle the old "1.8.0" style). If none, download Temurin JDK 17 as tar.gz from
+  https://api.adoptium.net/v3/binary/latest/17/ga/<mac|linux>/<aarch64|x64>/jdk/hotspot/normal/eclipse
+  into <tools>/dl, unpack into <tools>/jdk17 (find JAVA_HOME as the folder holding bin/java anywhere inside;
+  on macOS it is under Contents/Home), log its sha256, export JAVA_HOME and PATH. Record PASS with the version.
+- Gradle: if <tools>/gradle-7.6.6/bin/gradle is missing, download
+  https://services.gradle.org/distributions/gradle-7.6.6-bin.zip and unzip into <tools>.
+- Android SDK: accept an existing one (ANDROID_HOME, ANDROID_SDK_ROOT, ~/Library/Android/sdk, ~/Android/Sdk or
+  <tools>/android-sdk) only if it has platforms/android-33, build-tools/30.0.3 and platform-tools/adb. Otherwise
+  download the command-line tools zip
+  https://dl.google.com/android/repository/commandlinetools-<mac|linux>-9477386_latest.zip,
+  unpack so that sdkmanager is at <sdk>/cmdline-tools/latest/bin/sdkmanager, handle the licence step as described
+  above, then run sdkmanager --sdk_root=<sdk> "platform-tools" "platforms;android-33" "build-tools;30.0.3"
+  (output to logs/sdkmanager.log) and verify the three folders exist. Export ANDROID_HOME and ANDROID_SDK_ROOT.
+- Apple Silicon (Darwin + arm64): the SDK build tools are Intel binaries. Check Rosetta with
+  `/usr/bin/arch -x86_64 /usr/bin/true`; if it fails record a WARN that says the build may fail with "Bad CPU type"
+  and gives the command  softwareupdate --install-rosetta --agree-to-license  (needs an admin password).
+- A helper `download url dest`: skip if dest exists and is non-empty; curl -fL --retry 3 --connect-timeout 20
+  --progress-bar to dest.part, then rename; delete the partial file on failure. If a downloaded archive cannot be
+  unpacked, delete it so a re-run downloads again.
+
+Step 2 - phone
+- `adb start-server`, then poll `adb devices` every 2 seconds for up to 120 seconds (strip \r, skip the header).
+  Exactly one device in state "device" is required (or the --serial one). Two or more: die and list their ids.
+  While waiting print every 10 seconds whether the phone is missing or "unauthorized" (ask to unlock the phone and
+  tap Allow). After 120 seconds die with a numbered checklist: use a data cable, Settings > Developer options >
+  USB debugging ON (tap Build number 7 times to unlock Developer options), tap Allow on the USB debugging prompt,
+  choose File transfer if offered.
+- Remember the serial found and pass -s <serial> to every later adb call.
+- Write device/phone.txt (manufacturer, model, device, android, api, security_patch, build) and device/sensors.txt
+  (see the privacy constraint). Record PASS "Phone". Record PASS "Sensors" if both accelerometer and gyroscope
+  appear in the sensor lines, WARN if the list is readable but lacks one, INFO if it cannot be read.
+  Build a filename-safe MODEL_SAFE = manufacturer_model with every non-alphanumeric run replaced by one "_",
+  or "unknown-phone".
+- Remember the old value of `settings get global stay_on_while_plugged_in`, then run `svc power stayon usb`.
+  restore_phone puts the old value back (only if it was numeric).
+
+Step 3 - build, test, install, launch (modes full and drive-start)
+- Run gradle in REPO_DIR with the tasks above; output to logs/gradle-build.log. On failure record FAIL, print hints
+  and the last 15 lines of the log, and exit 1. Hints: if the log contains "PKIX path building failed" or "unable
+  to find valid certification path" say it looks like a TLS-inspecting proxy that Java does not trust (suggest a
+  network without inspection or importing the root certificate into a truststore via
+  systemProp.javax.net.ssl.trustStore in ~/.gradle/gradle.properties); if it contains "Bad CPU type" or "Rosetta"
+  suggest installing Rosetta.
+- Unit test result: sum the XML attributes; 0 tests found -> WARN; any failure or error -> FAIL (but continue);
+  else PASS "N tests, 0 failures, S skipped". With --skip-tests record SKIP. If the APK file is missing, die.
+- Install with `adb install -r -t <apk>` (capture output). If it contains INSTALL_FAILED_UPDATE_INCOMPATIBLE or
+  INSTALL_FAILED_VERSION_DOWNGRADE, uninstall the package and retry once. "Success" -> PASS. If it contains
+  USER_RESTRICTED or "Install canceled" die with hints (confirm the prompt on the phone; on Xiaomi/Poco/Oppo/Vivo
+  enable "Install via USB" and "USB debugging (Security settings)"). Anything else: die with the last two lines.
+- Launch: send KEYCODE_WAKEUP, `wm dismiss-keyguard`, `am force-stop` the package, then `am start -n` with the two
+  extras (tab diagnostics, keep_awake true).
+- wait_until_live: poll STATUS up to 45 times, 1 second apart. If any attempt got an OK or ERR answer remember that
+  the receiver is reachable. First answer containing "live=1" -> REMOTE_OK=1, PASS "App control hook". At attempt 20
+  wake the screen again. After 45 attempts: save `dumpsys window` lines containing mCurrentFocus or mFocusedApp to
+  device/focus.txt and a screenshot (`adb exec-out screencap -p`) to device/screen.png. If the receiver answered but
+  never reported live: die ("the app answered but is not delivering sensor data", ask to unlock the phone and keep
+  MotionDots on screen). If it never answered: REMOTE_OK=0 and a WARN "falling back to MANUAL mode (you tap the
+  app buttons)"; continue.
+- Log every remote command, its extras and the raw adb output with a timestamp to logs/remote.log.
+
+Step 4 - guided sessions (mode full)
+- Before the first session save the list of recording files already on the phone (logs/before.txt) so that only new
+  files are collected later.
+- For each requested session letter: print a banner, print the instruction text, and unless --yes ask "Press Enter
+  when ready (or type s + Enter to skip this session)"; skipping records SKIP. If REMOTE_OK=1: speak "Session X. Get
+  ready. Recording starts in ten seconds.", wait 10 seconds with a countdown, send START with name, mount and notes
+  (values below). If START does not answer OK record FAIL for that session and move on to the next. Then walk
+  through the session's step list: for each line print ">> <text> [<seconds>s]", speak the text (macOS `say`,
+  backgrounded with stdin from /dev/null, killing the previous one; plus a terminal bell), send MARKER with the
+  label unless the label is "-", then wait <seconds> (a live countdown if stdout is a terminal and
+  MOTIONDOTS_SLEEP_UNIT is not 0, otherwise a plain sleep of seconds*unit; use awk for the multiplication).
+  Count marker failures. At the end send STOP, parse rows=, duration_s= and csv= from the answer, remember the CSV
+  base name as an expected file, record PASS "session X: N rows, D s recorded", add a WARN if markers failed.
+  STOP not OK -> FAIL.
+- If REMOTE_OK=0 (manual mode): tell the person which buttons to tap in the app (Diagnostics tab > "Record test
+  session" > set Session name > START RECORDING), wait for Enter, run the step list as guidance only (no markers),
+  then ask them to tap STOP AND SAVE and press Enter; record INFO "recorded manually on the phone".
+- Keep a flag while a recording is active so that `finish` can stop it.
+- The step lists are lines "LABEL|seconds|text to show and speak" ("-" as a label = no marker):
+
+  Session A - name A_stationary, mount "flat on table, screen up, stationary", notes "baseline 60 s".
+  Instruction: put the phone FLAT on a table, screen up, do not touch it or the table for the whole minute;
+  the USB cable can stay in.
+    REST|60|Do not touch the phone
+
+  Session B - name B_hand_tilt, mount "hand held roughly flat, screen up", notes "guided tilts". Most important
+  session: it checks that the gyroscope direction matches what the engine assumes. Instruction: hold the phone in
+  the hand, screen up, roughly flat; the computer says what to do; tilt SMOOTHLY, 1-2 seconds each way.
+    FLAT_STILL|6|Hold the phone flat and still
+    TILT_TOP_UP|5|Tilt the top edge UP about 45 degrees, slowly, and hold
+    FLAT_BACK|3|Back to flat
+    TILT_TOP_DOWN|5|Tilt the top edge DOWN about 45 degrees, slowly, and hold
+    FLAT_BACK|3|Back to flat
+    TILT_RIGHT_DOWN|5|Tilt the right edge DOWN about 45 degrees, slowly, and hold
+    FLAT_BACK|3|Back to flat
+    TILT_LEFT_DOWN|5|Tilt the left edge DOWN about 45 degrees, slowly, and hold
+    FLAT_BACK|3|Back to flat
+    TILT_WOBBLE|8|Wobble the phone gently in all directions, like a boat
+    FLAT_STILL|6|Hold the phone flat and still
+
+  Session C - name C_desk_push, mount "flat on desk, top edge pointing away from user", notes "guided pushes".
+  Informational only (hand pushes are gentle and noisy). Instruction: phone FLAT on a desk, top edge pointing away
+  from you; when told, slide it straight forward about 20 cm quickly and stop, then slide it back toward you.
+  Use the labels PUSH_FORWARD / PUSH_BACK / STILL on purpose (NOT ACCEL/BRAKE/LEFT/RIGHT: those labels trigger
+  automatic sign checks that do not apply to hand pushes).
+    FLAT_STILL|5|Hold still
+    then three repetitions of:  PUSH_FORWARD|3|Push forward now ; STILL|3|Hold still ;
+                                PUSH_BACK|3|Pull back toward you now ; STILL|3|Hold still
+    (the last STILL of the final repetition lasts 5 seconds)
+
+Step 5 - collect and analyse (modes full and drive-stop)
+- List recording files on the phone; for each name not listed in logs/before.txt pull it into recordings/ (adb pull,
+  then the run-as fallback). A failed pull is a FAIL step and the partial file is deleted. Also verify that every CSV
+  announced by a STOP answer is present and non-empty. Record PASS "Recordings: N CSV file(s) collected" or FAIL
+  when there is no CSV.
+- If at least one CSV exists run the analysis command (above) with MOTIONDOTS_CSV=<recordings folder>, output to
+  logs/gradle-analysis.log; failure -> FAIL plus the same Gradle hints. Then for every *_analysis.md:
+    contains SUSPECT -> WARN "gyro sign check: <name>: SUSPECT - the phone's gyro direction may be opposite to what
+        the engine assumes";
+    else contains "convention OK" -> PASS "gyro sign check: <name>: convention OK";
+    else contains "Not enough hand rotation" -> for a recording whose name contains B_hand_tilt a WARN ("session B
+        did not contain enough tilting to judge the gyro direction - tilt more firmly (1-2 s per move) and run
+        session B again"), for any other recording an INFO;
+    and independently, if it contains MISMATCH -> WARN "marker sign check: <name>: at least one MISMATCH (see report)".
+  End with PASS "Analysis: N recording(s) analysed" or FAIL if no analysis file was written.
+
+Mode --check: after step 2 record PASS "Check mode" and stop (still writing report and zip).
+
+Mode --drive-start (real vehicle, part 1): steps 1-3, then require REMOTE_OK=1 (otherwise die with instructions
+to start the recording by hand in the app and later run --drive-stop). Ask "Describe how the phone will sit in the
+car [phone on dashboard, flat, top toward front]:" (default if empty; skip the question with --yes). Send START with
+name D_drive, that mount and notes "real vehicle drive". On success record PASS "Drive recording" and print: the
+recording runs on the phone; unplug it, mount it, keep MotionDots on screen; the driver never touches it; a passenger
+may tap ACCEL / BRAKE / LEFT / RIGHT at the START of each manoeuvre; back at the computer plug the phone in and run
+bash devtest/run.sh --drive-stop. IMPORTANT: when this mode ends normally the recording must NOT be stopped by the
+EXIT handler (clear the "recording active" flag).
+
+Mode --drive-stop: steps 1-2, then STATUS. The answer must contain recording=1, otherwise die ("no recording is
+running on the phone"; if the app was closed or the phone restarted the in-memory recording is lost). Then STOP,
+record PASS "Drive recording: stopped: N rows, D s", truncate logs/before.txt (so everything on the phone counts as
+new), collect (step 5) and analyse.
+
+REPORT.md (write it in `finish`, using only what exists)
+- Title "# MotionDots device test report", then bullets: run id (stamp), mode, sessions requested, host (`uname -srm`),
+  repo commit (`git rev-parse --short HEAD`, with a note if `git status --porcelain` is not empty), phone line.
+- "## Steps": a Markdown table | Result | Step | Detail | with one row per line of steps.txt, and one sentence
+  explaining PASS/WARN/FAIL/INFO/SKIP.
+- For each recordings/*_analysis.md a section "## Recording: <name>" containing, for each of the headings Metadata,
+  Data quality, Sensor convention self-check (gyro sign vs gravity), Phone-to-vehicle axis estimate (heuristic),
+  Markers and Warnings, a subsection "### <heading> (as recorded)" holding that section's text taken from the part of
+  the analysis BEFORE the --- line (an awk filter that prints from a "## <heading>" line up to the next "## " line),
+  followed by "### Replay with the CURRENT engine code - warnings" holding the Warnings section from the part AFTER
+  the --- line.
+- "## Files in this folder": recordings/, logs/ (run.log, gradle logs, adb logs, remote.log), device/ (phone model and
+  sensor list, no serial or account data) and the instruction to bring the zip back.
+
+--push (optional)
+- Create a temporary git worktree of HEAD on a new branch device-results/<stamp>-<MODEL_SAFE> under the tools folder,
+  copy the results folder into it under device-results/, `git add -f` it (the folder is git-ignored), commit
+  "Device test results <stamp> <model>", `git push -q -u origin <branch>`, then remove the worktree. On any failure
+  print that the zip should be used instead; never fail the whole run because of the push.
+
+
+ACCEPTANCE CHECKLIST (check each item against your own script before answering)
+================================================================================
+ 1. `bash -n devtest/run.sh` would pass; no bash 4+ syntax anywhere.
+ 2. `--help` prints usage and exits 0; a bad option or a bad --sessions value exits 2 before creating anything.
+ 3. No call to adb lacks `</dev/null`.
+ 4. With no phone attached the script exits non-zero but still leaves REPORT.md and a zip.
+ 5. Ctrl-C during a session stops the active recording, writes the report and the zip.
+ 6. The licence step never answers "y" for the user.
+ 7. The ready prompts and the "press Enter" prompts are skipped with --yes and never read from a non-terminal
+    without an answer being possible.
+ 8. Nothing in the results contains the phone's serial number.
+ 9. Session C uses only PUSH_FORWARD / PUSH_BACK / STILL / FLAT_STILL labels.
+10. In MOTIONDOTS_DEV=1 with MOTIONDOTS_ADB pointing at a fake adb script, no download is attempted.

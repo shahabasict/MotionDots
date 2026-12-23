@@ -8,7 +8,9 @@ Plus labelled **markers** (ACCEL, BRAKE, LEFT, RIGHT, BUMP, STEADY) tapped by th
 
 CSV format: see `RecordingCsv.kt`. `#` lines are metadata, then header `t_ms,ax,ay,az,gx,gy,gz,fwd,lat,feltF,feltL,conf,marker`. Marker rows have only `t_ms` and the label.
 
-## Running a test on a device (Mac agent)
+> **Update 2026-12-22:** there is no Mac agent any more. The whole device test is automated by `devtest/run.sh` (see `devtest/README.md`); it drives the recorder over adb and produces the zip to bring back. The manual steps below still work and are what the script's MANUAL fallback mode asks you to do.
+
+## Running a test on a device (manual steps)
 1. Get the app onto the phone: build from source (`./gradlew assembleDebug`; note `gradle/wrapper/gradle-wrapper.jar` is gitignored, so run `gradle wrapper --gradle-version 7.6.6` once, or open the project in Android Studio; needs JDK 17 and Android SDK platform 33), then `adb install -r app/build/outputs/apk/debug/app-debug.apk`.
 2. Open the app -> **Diagnostics** tab -> scroll to the **Record test session** card.
 3. Fill in *Session name* (no spaces needed), *How the phone is placed* (be specific: e.g. "flat on dash, top toward front" or "in cradle, portrait, pitched 30 deg"), optional notes.

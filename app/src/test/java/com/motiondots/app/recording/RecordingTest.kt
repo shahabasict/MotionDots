@@ -134,9 +134,18 @@ class RecordingTest {
      */
     @Test
     fun analyze_recording_from_env() {
-        val path = System.getenv("MOTIONDOTS_CSV")
-        assumeTrue("MOTIONDOTS_CSV not set", !path.isNullOrBlank())
-        val file = File(path!!)
+        val spec = System.getenv("MOTIONDOTS_CSV")
+        assumeTrue("MOTIONDOTS_CSV not set", !spec.isNullOrBlank())
+        // MOTIONDOTS_CSV may hold several entries separated by '|'; an entry that is a directory means "every .csv in it".
+        val files = spec!!.split('|').map { it.trim() }.filter { it.isNotEmpty() }.flatMap { entry ->
+            val f = File(entry)
+            if (f.isDirectory) f.listFiles { x -> x.extension.equals("csv", true) }?.sortedBy { it.name }.orEmpty() else listOf(f)
+        }
+        assertTrue("no CSV files found in MOTIONDOTS_CSV=$spec", files.isNotEmpty())
+        for (file in files) analyzeOne(file)
+    }
+
+    private fun analyzeOne(file: File) {
         val rec = RecordingCsv.parse(file.readText())
         val sb = StringBuilder()
         sb.appendLine(ReportGenerator.generate(rec, "Analysis of ${file.name} (as recorded on device)"))

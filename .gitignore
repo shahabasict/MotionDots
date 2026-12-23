@@ -19,3 +19,6 @@ gradle/wrapper/gradle-wrapper.jar
 
 # Local env files
 local.properties
+
+# Output of devtest/run.sh (bring the zip back, or use --push to force-add a results branch)
+device-results/

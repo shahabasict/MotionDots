@@ -34,8 +34,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun MotionDotsApp() {
-    var selectedTab by remember { mutableStateOf(Tab.Home) }
+fun MotionDotsApp(initialTab: Tab = Tab.Home) {
+    var selectedTab by remember { mutableStateOf(initialTab) }
 
     MaterialTheme {
         Scaffold(
@@ -161,6 +161,15 @@ fun DiagnosticsScreen() {
         val context = LocalContext.current
         val sensor = remember { com.motiondots.app.sensor.AccelerometerSensor(context) }
         val recordingController = remember { com.motiondots.app.recording.RecordingController(context) }
+        // Lets the debug-only adb receiver reach this recorder while the screen is visible.
+        DisposableEffect(recordingController) {
+            com.motiondots.app.recording.RemoteControl.controller = recordingController
+            onDispose {
+                if (com.motiondots.app.recording.RemoteControl.controller === recordingController) {
+                    com.motiondots.app.recording.RemoteControl.controller = null
+                }
+            }
+        }
 
         DiagnosticCard(title = "Accelerometer") {
             if (!sensor.hasSensor()) {

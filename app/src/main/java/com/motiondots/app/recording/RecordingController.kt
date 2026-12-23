@@ -5,6 +5,7 @@ import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.os.Build
+import android.os.SystemClock
 import androidx.core.content.FileProvider
 import com.motiondots.app.motion.MotionState
 import com.motiondots.app.sensor.SensorBridge
@@ -19,20 +20,28 @@ data class SavedRecording(val csv: File, val report: File, val rows: Int, val du
  * Owns one recording session. Attach [tap] to a SensorBridge; call [start], [marker], [stop].
  * Files go to <external files>/recordings (pull with adb or use [shareIntent]).
  */
-class RecordingController(private val context: Context) {
+class RecordingController(private val context: Context) : RecorderApi {
 
     private val lock = Any()
     private var recorder: SessionRecorder? = null
     private var startedAtMs = 0L
     private var sessionName = ""
 
-    val isRecording: Boolean get() = synchronized(lock) { recorder != null }
-    val rowCount: Int get() = synchronized(lock) { recorder?.size ?: 0 }
-    val markerCount: Int get() = synchronized(lock) { recorder?.markerCount ?: 0 }
+    @Volatile private var seen = 0L
+    @Volatile private var lastSampleAtMs = 0L
+
+    override val isRecording: Boolean get() = synchronized(lock) { recorder != null }
+    override val rowCount: Int get() = synchronized(lock) { recorder?.size ?: 0 }
+    override val markerCount: Int get() = synchronized(lock) { recorder?.markerCount ?: 0 }
+    override val samplesSeen: Long get() = seen
+    override fun msSinceLastSample(): Long =
+        if (seen == 0L) Long.MAX_VALUE else SystemClock.elapsedRealtime() - lastSampleAtMs
 
     val tap = SensorBridge.SampleTap { tsMs, accel, gyro, state -> record(tsMs, accel, gyro, state) }
 
     private fun record(tsMs: Long, accel: FloatArray, gyro: FloatArray, state: MotionState) {
+        lastSampleAtMs = SystemClock.elapsedRealtime()
+        seen++
         synchronized(lock) { recorder?.addSample(tsMs, accel, gyro, state) }
     }
 
@@ -41,7 +50,7 @@ class RecordingController(private val context: Context) {
         return File(base, "recordings").apply { mkdirs() }
     }
 
-    fun start(name: String, mount: String, notes: String) {
+    override fun start(name: String, mount: String, notes: String) {
         synchronized(lock) {
             if (recorder != null) return
             startedAtMs = System.currentTimeMillis()
@@ -65,12 +74,12 @@ class RecordingController(private val context: Context) {
         }
     }
 
-    fun marker(label: String) {
+    override fun marker(label: String) {
         synchronized(lock) { recorder?.addMarker(label) }
     }
 
     /** Stops recording and writes the CSV and Markdown report. Returns null if nothing was recording. */
-    fun stop(): SavedRecording? {
+    override fun stop(): SavedRecording? {
         val rec: Recording
         val name: String
         synchronized(lock) {
